@@ -8,7 +8,8 @@ from types import SimpleNamespace
 from core.fares import TrainOption
 from core.storage import load_record, save_day, META_KEY
 from core.directions import evening_direction, morning_direction
-from commands.search import format_day, day_payload, search_command, gather_week
+from commands.search import format_day, search_command
+from core.gather import day_payload, gather_week
 
 
 def _evening_dir():
@@ -192,7 +193,7 @@ def _run_search(storage, lookup_result, week_date, search_dates, args=None):
     with patch("commands.search.load_config", return_value=cfg), \
          patch("commands.search.TrainClient"), \
          patch("commands.search.travel_dates", return_value=search_dates), \
-         patch("commands.search.lookup_day", side_effect=lookup_result), \
+         patch("core.gather.lookup_day", side_effect=lookup_result), \
          patch("commands.search.dt") as mock_dt:
         mock_dt.datetime.now.return_value.replace.return_value.isoformat.return_value = \
             "2026-06-06T10:00:00"
@@ -298,7 +299,7 @@ def test_gather_week_evening_direction_saves_evening_trains(tmp_path):
     storage = tmp_path / "prices.json"
     cfg = _cfg(storage)
     opts = [TrainOption("18:00", "18:50", 2110, True, "/e")]
-    with patch("commands.search.lookup_day", return_value=opts):
+    with patch("core.gather.lookup_day", return_value=opts):
         outcome = gather_week(object(), cfg, [dt.date(2026, 8, 11)],
                               "2026-06-06T10:00:00", {}, direction=_evening_dir())
     assert outcome.found is True
@@ -314,8 +315,7 @@ def test_gather_week_calls_on_day_and_reports_found(tmp_path):
     cfg = _cfg(storage)
     opts = [TrainOption("06:05", "06:53", 1250, True, "/a")]
     seen = []
-    with patch("commands.search.lookup_day", return_value=opts):
-        from commands.search import gather_week
+    with patch("core.gather.lookup_day", return_value=opts):
         outcome = gather_week(cfg_client := object(), cfg, [dt.date(2026, 8, 11)],
                               "2026-06-06T10:00:00", {}, on_day=lambda d, o: seen.append((d, o)))
     assert outcome.found is True
@@ -326,8 +326,7 @@ def test_gather_week_calls_on_day_and_reports_found(tmp_path):
 def test_gather_week_reports_not_found_when_no_trains(tmp_path):
     storage = tmp_path / "prices.json"
     cfg = _cfg(storage)
-    with patch("commands.search.lookup_day", return_value=[]):
-        from commands.search import gather_week
+    with patch("core.gather.lookup_day", return_value=[]):
         outcome = gather_week(object(), cfg, [dt.date(2026, 9, 15)],
                               "2026-06-06T10:00:00", {})
     assert outcome.found is False
@@ -344,8 +343,7 @@ def test_gather_week_failed_lookup_preserves_data_and_skips_the_horizon(tmp_path
                                       "trains": [{"depart": "06:05", "price_pence": 730,
                                                   "is_advance": True}]})
     existing = load_record(storage)
-    with patch("commands.search.lookup_day", return_value=None):
-        from commands.search import gather_week
+    with patch("core.gather.lookup_day", return_value=None):
         outcome = gather_week(object(), cfg, [dt.date(2026, 9, 15)],
                               "2026-06-06T10:00:00", existing)
     assert outcome.failed is True and outcome.found is False
@@ -370,7 +368,7 @@ def test_gather_week_reuses_same_day_cache_without_fetching(tmp_path):
     def boom(*a, **k):
         raise AssertionError("must not fetch a direction already checked today")
 
-    with patch("commands.search.lookup_day", side_effect=boom):
+    with patch("core.gather.lookup_day", side_effect=boom):
         outcome = gather_week(object(), cfg, [dt.date(2026, 8, 11)],
                               "2026-06-06T10:00:00", existing,
                               on_day=lambda d, o: seen.append(o))
@@ -389,7 +387,7 @@ def test_gather_week_refetches_when_cache_is_from_a_previous_day(tmp_path):
               "trains": [{"depart": "06:05", "price_pence": 1250, "is_advance": True}]})
     existing = load_record(storage)
     opts = [TrainOption("06:05", "06:53", 1190, True, "/a")]
-    with patch("commands.search.lookup_day", return_value=opts):
+    with patch("core.gather.lookup_day", return_value=opts):
         outcome = gather_week(object(), cfg, [dt.date(2026, 8, 11)],
                               "2026-06-06T10:00:00", existing)
     assert outcome.fetched is True
@@ -406,7 +404,7 @@ def test_gather_week_same_day_guard_is_per_direction(tmp_path):
               "trains": [{"depart": "06:05", "price_pence": 1250, "is_advance": True}]})
     existing = load_record(storage)
     opts = [TrainOption("18:00", "18:50", 1100, True, "/e")]
-    with patch("commands.search.lookup_day", return_value=opts) as lk:
+    with patch("core.gather.lookup_day", return_value=opts) as lk:
         outcome = gather_week(object(), cfg, [dt.date(2026, 8, 11)],
                               "2026-06-06T10:00:00", existing, direction=_evening_dir())
     assert lk.called and outcome.fetched is True
@@ -431,7 +429,7 @@ def _detail(depart):
 def test_lookup_day_fails_the_day_when_a_train_is_skipped(tmp_path):
     # Saving the day without the skipped train would overwrite a saved record
     # that had it, and could log a false price change. Treat it as a failure.
-    from commands.search import lookup_day
+    from core.lookup import lookup_day
     client = MagicMock()
     client.plan_day.return_value = _plan("/a", "/b")
     client.journey_detail.side_effect = [_detail("06:10"), None]
@@ -439,7 +437,7 @@ def test_lookup_day_fails_the_day_when_a_train_is_skipped(tmp_path):
 
 
 def test_lookup_day_keeps_every_train_when_all_details_arrive(tmp_path):
-    from commands.search import lookup_day
+    from core.lookup import lookup_day
     client = MagicMock()
     client.plan_day.return_value = _plan("/a", "/b")
     client.journey_detail.side_effect = [_detail("06:40"), _detail("06:10")]

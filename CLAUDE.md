@@ -32,11 +32,13 @@ core/
   directions.py             Direction (morning/evening): route, window, record keys
   fares.py                  Parse raw API responses into fare summaries
   client.py                 TrainClient — all HTTP requests, token caching
+  lookup.py                 lookup_day — one day's trains for one direction (network)
+  gather.py                 gather_week — look up, persist, horizon (shared by search/refresh)
   output.py                 warn() — warnings on a clean line, even mid progress bar
   storage.py                Read/write local JSON price record
 commands/
   setup.py                  ColouredGroup and status command
-  search.py                 search command + gather_week (shared per-week gathering)
+  search.py                 search command (renders gather_week's results)
   view.py                   view command (browse saved fares, cheap markers, horizon note)
   refresh.py                refresh-price-data command (slow bulk walk over future weeks)
 config.example.json         Committed generic template (copy to config.local.json)
@@ -44,7 +46,7 @@ config.local.json           Personal route config — gitignored, never committe
 tests/                      all HTTP mocked, no live API calls
 ```
 
-`search` and `refresh-price-data` share `gather_week` (in search.py) for the
+`search` and `refresh-price-data` share `gather_week` (in core/gather.py) for the
 actual lookup/persist/horizon work — refresh is just a careful loop around it,
 not a second copy of the gathering logic.
 
@@ -66,7 +68,7 @@ This is a free public endpoint for ordinary customers; we are not owed extra ser
 - The token is cached in memory and reused across calls.
 - **Transient 5xx and transport faults get exactly one retry** (`_RETRY_STATUSES` and `_RETRY_EXCEPTIONS` in `client.py`), spaced by the same per-call pause — SouthEastern's backend sometimes returns a 500 "InternalError", or a reply that takes over the 30 s read timeout, and the next try then succeeds. One retry only; never loop on a failing server. A genuine failure (5xx after the retry, or a transport fault) raises `TrainApiError`, which `lookup_day` turns into a "left this day unchanged" result so a server hiccup never wipes saved data or masquerades as an empty window. A day where any train's detail fetch fails is treated the same way: saving it without that train would overwrite the saved record and could log a false price change.
 - Budget: a full week lookup is roughly 27 spaced requests (3 days × (1 plan + ~8 detail fetches)). The plan carries no departure times, so we must fetch the detail of every journey it returns to sort by departure. Every journey in the window is then kept — the detail calls have already been paid for, so trimming would save nothing and would hide later trains in the window that may be cheaper than the early ones. `view` decides how many to display (`_TRAINS_PER_DAY`). A window returns only a handful of journeys, so this stays modest — but it is one detail call per journey, not per displayed train.
-- `refresh-price-data` walks every future week (~12, the advance-booking horizon), so a full run is a few hundred requests. This is acceptable *only because* it is deliberately slow: the per-call pause still applies, **and** a randomised pause (`refresh_pause_min_seconds`–`refresh_pause_max_seconds`) sits between each week. It is the opposite of a burst. Keep it that way — do not parallelise it or shorten the pauses to "speed it up".
+- `refresh-price-data` walks every future week until one has no trains. Trains are listed about five months ahead (~23 weeks), though Advance fares run out much sooner, so a full run is several hundred requests. The progress bar estimates its length from the saved booking horizon. This is acceptable *only because* it is deliberately slow: the per-call pause still applies, **and** a randomised pause (`refresh_pause_min_seconds`–`refresh_pause_max_seconds`) sits between each week. It is the opposite of a burst. Keep it that way — do not parallelise it or shorten the pauses to "speed it up".
 - Never run load-style request floods, even during development or testing.
 - Tests mock all HTTP and never hit the live API.
 - Run them with `uv run python -m pytest`. `pytest` lives in

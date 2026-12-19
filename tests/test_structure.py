@@ -16,6 +16,11 @@ def test_commands_importable():
     importlib.import_module("commands.search")
 
 
+def test_core_gathering_importable():
+    importlib.import_module("core.lookup")
+    importlib.import_module("core.gather")
+
+
 def test_client_importable():
     importlib.import_module("core.client")
 
