@@ -12,6 +12,7 @@ import click
 from core.config import load_config, JourneyConfig, CONFIG_FILE
 from core.client import TrainClient, TrainApiError
 from core.dates import travel_dates, WEEKDAY_FULL
+from core.output import warn
 from core.directions import (
     Direction, morning_direction, evening_direction, other_trains_key,
 )
@@ -123,10 +124,10 @@ def lookup_day(client: TrainClient, cfg: JourneyConfig, date: dt.date,
     London Bridge, so the detail times are already the London Bridge departures.
 
     Returns the window's options in departure order, `[]` when the window is
-    genuinely empty (or
-    beyond the booking horizon), or `None` when the lookup failed (server error)
-    — so the caller can leave that day's saved data untouched rather than wiping
-    it as if no trains existed.
+    genuinely empty (or beyond the booking horizon), or `None` when the lookup
+    failed (server error) or any train's detail could not be fetched — so the
+    caller can leave that day's saved data untouched rather than overwriting it
+    with an incomplete or empty day.
     """
     direction = direction or morning_direction(cfg)
     start = f"{date.isoformat()}T{direction.window_start}:00"
@@ -134,11 +135,25 @@ def lookup_day(client: TrainClient, cfg: JourneyConfig, date: dt.date,
     try:
         plan = client.plan_day(direction.origin_nlc, direction.destination_nlc, start, end)
     except TrainApiError as e:
-        click.echo(f"  lookup failed ({e}); leaving {date.isoformat()} unchanged", err=True)
+        warn(f"  lookup failed ({e}); leaving {date.isoformat()} unchanged")
         return None
     if not plan:
         return []
-    return build_options(parse_plan(plan), fetch_detail=client.journey_detail)
+    skipped = []
+
+    def fetch_detail(ref):
+        detail = client.journey_detail(ref)
+        if detail is None:
+            skipped.append(ref)
+        return detail
+
+    options = build_options(parse_plan(plan), fetch_detail=fetch_detail)
+    if skipped:
+        # A partial day would overwrite a saved record that still had the
+        # skipped train, and could log a false price change. Leave it alone.
+        warn(f"  {len(skipped)} train(s) skipped; leaving {date.isoformat()} unchanged")
+        return None
+    return options
 
 
 def _checked_today(prev: dict | None, direction: Direction, today: str) -> bool:

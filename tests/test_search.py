@@ -411,3 +411,51 @@ def test_gather_week_same_day_guard_is_per_direction(tmp_path):
                               "2026-06-06T10:00:00", existing, direction=_evening_dir())
     assert lk.called and outcome.fetched is True
     assert load_record(storage)["2026-08-11"]["evening_trains"][0]["price_pence"] == 1100
+
+
+# ---------------------------------------------------------------------------
+# lookup_day — a skipped train makes the whole day a failed lookup
+# ---------------------------------------------------------------------------
+
+def _plan(*refs):
+    return {"result": {"outward": [
+        {"journey": r, "fares": {"cheapest": {"totalPrice": 1000}, "singles": [1, 2]}}
+        for r in refs]}}
+
+
+def _detail(depart):
+    return {"result": {"origin": {"time": {"scheduledTime": f"2027-01-05T{depart}:00"}},
+                       "destination": {"time": {"scheduledTime": f"2027-01-05T{depart}:00"}}}}
+
+
+def test_lookup_day_fails_the_day_when_a_train_is_skipped(tmp_path):
+    # Saving the day without the skipped train would overwrite a saved record
+    # that had it, and could log a false price change. Treat it as a failure.
+    from commands.search import lookup_day
+    client = MagicMock()
+    client.plan_day.return_value = _plan("/a", "/b")
+    client.journey_detail.side_effect = [_detail("06:10"), None]
+    assert lookup_day(client, _cfg(tmp_path / "r.json"), dt.date(2027, 1, 5)) is None
+
+
+def test_lookup_day_keeps_every_train_when_all_details_arrive(tmp_path):
+    from commands.search import lookup_day
+    client = MagicMock()
+    client.plan_day.return_value = _plan("/a", "/b")
+    client.journey_detail.side_effect = [_detail("06:40"), _detail("06:10")]
+    opts = lookup_day(client, _cfg(tmp_path / "r.json"), dt.date(2027, 1, 5))
+    assert [o.depart for o in opts] == ["06:10", "06:40"]
+
+
+def test_skipped_train_leaves_the_saved_day_unchanged(tmp_path):
+    path = tmp_path / "r.json"
+    saved = {"checked_at": "2026-12-01T09:00:00",
+             "trains": [{"depart": "06:10", "price_pence": 900, "is_advance": True}]}
+    save_day(path, "2027-01-05", saved)
+    client = MagicMock()
+    client.plan_day.return_value = _plan("/a", "/b")
+    client.journey_detail.side_effect = [_detail("06:10"), None]
+    outcome = gather_week(client, _cfg(path), [dt.date(2027, 1, 5)],
+                          "2026-12-19T10:00:00", load_record(path))
+    assert load_record(path)["2027-01-05"] == saved
+    assert outcome.failed

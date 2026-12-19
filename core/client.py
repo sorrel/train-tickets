@@ -11,6 +11,8 @@ import time
 import click
 import requests
 
+from core.output import warn
+
 API_BASE = "https://api.southeasternrailway.co.uk"
 _TOKEN_PAGE_DATE = (dt.date.today() + dt.timedelta(days=30)).isoformat()
 DEFAULT_TOKEN_PAGE = (
@@ -22,6 +24,10 @@ _TOKEN_RE = re.compile(r'"apiAccessToken":"([^"]+)"')
 # Transient server-side statuses worth one polite retry. SouthEastern's backend
 # occasionally returns a 500 "InternalError"; the same request usually then works.
 _RETRY_STATUSES = (500, 502, 503, 504)
+
+# Transport faults that are just as transient (a read timeout on a slow reply, a
+# dropped connection). They get the same single, politely spaced retry.
+_RETRY_EXCEPTIONS = (requests.Timeout, requests.ConnectionError)
 
 
 class TrainApiError(Exception):
@@ -69,13 +75,18 @@ class TrainClient:
                 "x-access-token": self._token, "user-agent": "Mozilla/5.0"}
 
     def _send(self, method: str, path: str, json_body: dict | None):
-        """One politely-spaced HTTP call. Raises TrainApiError on a transport fault."""
-        time.sleep(self.pause_seconds)   # polite spacing before every API call
-        try:
-            return self.session.request(method, f"{API_BASE}{path}",
-                                        json=json_body, headers=self._headers(), timeout=30)
-        except requests.RequestException as e:
-            raise TrainApiError(f"Request failed: {e}") from e
+        """One politely-spaced HTTP call, retried once on a transient transport
+        fault (timeout or dropped connection). Raises TrainApiError if it fails."""
+        for attempt in (1, 2):
+            time.sleep(self.pause_seconds)   # polite spacing before every API call
+            try:
+                return self.session.request(method, f"{API_BASE}{path}", json=json_body,
+                                            headers=self._headers(), timeout=30)
+            except _RETRY_EXCEPTIONS as e:
+                if attempt == 2:
+                    raise TrainApiError(f"Request failed: {e}") from e
+            except requests.RequestException as e:
+                raise TrainApiError(f"Request failed: {e}") from e
 
     def _request(self, method: str, path: str, json_body: dict | None = None) -> dict | None:
         """Make a request, returning parsed JSON, or None for an empty/beyond-horizon
@@ -116,12 +127,11 @@ class TrainClient:
     def journey_detail(self, journey_ref: str) -> dict | None:
         """GET the detail (times) for a journey. journey_ref is the url-encoded path.
 
-        A failed detail fetch returns None (the journey is dropped from the day)
-        rather than failing the whole day — losing one train's time is better than
-        losing the lot. The whole-day plan failure is the one that signals upward.
+        A failed detail fetch returns None after a warning. `lookup_day` then
+        treats the whole day as failed, leaving its saved data unchanged.
         """
         try:
             return self._request("GET", journey_ref)
         except TrainApiError as e:
-            click.echo(f"  could not fetch journey detail ({e}); skipping it", err=True)
+            warn(f"  could not fetch journey detail ({e}); skipping it")
             return None

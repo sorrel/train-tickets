@@ -93,7 +93,7 @@ def build_options(
     for o in chosen:
         detail = fetch_detail(o["journey_ref"])
         if detail is None:
-            continue   # detail fetch failed — drop this one train, keep the rest
+            continue   # detail fetch failed — lookup_day then fails the whole day
         depart, arrive = parse_times(detail)
         options.append(TrainOption(
             depart=depart, arrive=arrive,
