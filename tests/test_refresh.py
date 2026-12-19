@@ -4,7 +4,7 @@ from unittest.mock import patch, MagicMock
 from click.testing import CliRunner
 
 from commands.refresh import refresh_price_data_command
-from commands.search import WeekOutcome
+from core.gather import WeekOutcome
 
 # Real-calendar anchors (2026): 08 Jun is a Monday, so 09/10/11 Jun are Tue/Wed/Thu.
 
@@ -152,3 +152,25 @@ def test_refresh_reports_error_stop_distinctly_from_horizon():
     assert "server or network error" in result.output.lower()
     assert "re-run" in result.output.lower()
     assert "Done." not in result.output
+
+
+# ---------------------------------------------------------------------------
+# estimated_weeks — the progress bar's length comes from the saved horizon
+# ---------------------------------------------------------------------------
+
+def test_estimate_counts_weeks_up_to_and_including_the_horizon_week():
+    from commands.refresh import estimated_weeks
+    record = {"meta": {"no_trains_from": "2027-05-31", "checked_at": "x"}}
+    # 20 Dec 2026 → 31 May 2027 is 162 days: 24 weeks (23 with trains + the empty one).
+    assert estimated_weeks(record, dt.date(2026, 12, 20)) == 24
+
+
+def test_estimate_falls_back_without_a_known_horizon():
+    from commands.refresh import estimated_weeks, DEFAULT_ESTIMATED_WEEKS
+    assert estimated_weeks({}, dt.date(2026, 12, 20)) == DEFAULT_ESTIMATED_WEEKS
+
+
+def test_estimate_falls_back_when_the_horizon_has_passed():
+    from commands.refresh import estimated_weeks, DEFAULT_ESTIMATED_WEEKS
+    record = {"meta": {"no_trains_from": "2026-11-01", "checked_at": "x"}}
+    assert estimated_weeks(record, dt.date(2026, 12, 20)) == DEFAULT_ESTIMATED_WEEKS
