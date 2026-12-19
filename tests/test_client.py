@@ -129,3 +129,43 @@ def test_journey_detail_swallows_failure_and_returns_none():
     with patch.object(client.session, "request",
                       return_value=_resp(status=500, text="boom")):
         assert client.journey_detail("/jp/journey/abc") is None
+
+
+def test_request_retries_once_on_read_timeout_then_succeeds():
+    # A read timeout is as transient as a 5xx: one polite retry, no more.
+    client = _client()
+    plan = {"result": {"outward": []}}
+    effects = [requests.ReadTimeout("read timed out"), _resp(payload=plan)]
+    with patch.object(client.session, "request", side_effect=effects) as req:
+        assert client.plan_day("5230", "1072", "a", "b") == plan
+    assert req.call_count == 2
+
+
+def test_request_raises_after_a_second_transport_fault():
+    client = _client()
+    with patch.object(client.session, "request",
+                      side_effect=requests.ReadTimeout("read timed out")) as req:
+        with pytest.raises(TrainApiError):
+            client.plan_day("5230", "1072", "a", "b")
+    assert req.call_count == 2      # exactly one retry
+
+
+def test_detail_warning_clears_the_progress_bar_line(capsys):
+    # On a terminal the warning must start on a clean line, not be glued to a
+    # progress bar.
+    client = _client()
+    with patch("core.output._stderr_is_tty", return_value=True), \
+         patch.object(client.session, "request",
+                      return_value=_resp(status=500, text="boom")):
+        client.journey_detail("/jp/journey/abc")
+    err = capsys.readouterr().err
+    assert err.startswith("\r\x1b[K")
+
+
+def test_detail_warning_is_plain_when_piped(capsys):
+    client = _client()
+    with patch("core.output._stderr_is_tty", return_value=False), \
+         patch.object(client.session, "request",
+                      return_value=_resp(status=500, text="boom")):
+        client.journey_detail("/jp/journey/abc")
+    assert capsys.readouterr().err.startswith("  could not fetch journey detail")
