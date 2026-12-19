@@ -16,13 +16,28 @@ from core.config import load_config, CONFIG_FILE
 from core.client import TrainClient
 from core.dates import travel_dates
 from core.directions import morning_direction, evening_direction
-from core.storage import load_record
-from commands.search import gather_week
+from core.storage import load_record, META_KEY
+from core.gather import gather_week
 
-# Advance fares are typically on sale ~12 weeks ahead; a little headroom keeps
-# the progress bar sensible. It is only an estimate — the run stops when a week
-# returns no trains, however many weeks that takes.
-_ESTIMATED_WEEKS = 14
+# Used only when no booking horizon has been saved yet. Trains (mostly Anytime
+# fares; Advance ones run out sooner) are listed about five months ahead.
+DEFAULT_ESTIMATED_WEEKS = 24
+
+
+def estimated_weeks(record: dict, start: dt.date) -> int:
+    """How many weeks the progress bar expects the run to walk (pure).
+
+    Counts from `start` to the saved booking horizon (the earliest date known to
+    have no trains), including the empty week that ends the run. It is only an
+    estimate — the run stops when a week returns no trains, however many weeks
+    that takes — so a missing or already-past horizon falls back to the default.
+    """
+    horizon = (record.get(META_KEY) or {}).get("no_trains_from")
+    if horizon:
+        days = (dt.date.fromisoformat(horizon) - start).days
+        if days > 0:
+            return days // 7 + 1
+    return DEFAULT_ESTIMATED_WEEKS
 
 
 @click.command("refresh-price-data")
@@ -47,7 +62,8 @@ def refresh_price_data_command(evening: bool):
     week_date = start
     weeks_done = 0
     stopped_on_error = False
-    with click.progressbar(length=_ESTIMATED_WEEKS, label="Refreshing prices",
+    estimate = estimated_weeks(load_record(cfg.storage_path), start)
+    with click.progressbar(length=estimate, label="Refreshing prices",
                            item_show_func=lambda s: s or "") as bar:
         while True:
             now = dt.datetime.now().replace(microsecond=0).isoformat()
@@ -65,7 +81,7 @@ def refresh_price_data_command(evening: bool):
 
             # Advance the bar by a week, but hold short of full until we stop,
             # so a finished run reads as 100% rather than overflowing the guess.
-            step = 1 if weeks_done < _ESTIMATED_WEEKS - 1 else 0
+            step = 1 if weeks_done < estimate - 1 else 0
             bar.update(step, current_item=label)
             weeks_done += 1
 
@@ -76,7 +92,7 @@ def refresh_price_data_command(evening: bool):
                 # say so, so the user knows to re-run rather than assuming we are
                 # genuinely done.
                 stopped_on_error = outcome.failed
-                bar.update(_ESTIMATED_WEEKS - bar.pos, current_item="done")
+                bar.update(estimate - bar.pos, current_item="done")
                 break
 
             # Randomised, polite pause between weeks — never a burst. Skipped
