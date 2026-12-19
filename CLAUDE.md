@@ -75,6 +75,9 @@ This is a free public endpoint for ordinary customers; we are not owed extra ser
   `[dependency-groups]`, which `uv sync` installs by default — don't move it
   back to an optional extra, or that command breaks with a misleading
   "No module named pytest".
+- While developing, run the quick core, `uv run pytest -m "not slow"`. A test
+  taking a second or more carries `@pytest.mark.slow`; run the full suite before
+  a pull request (CI and `uvup-all.sh` always do).
 
 ## Style Rules
 
