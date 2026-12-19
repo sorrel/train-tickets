@@ -7,10 +7,16 @@ import textwrap
 import click
 
 from core.config import load_config, CONFIG_FILE
+from core.spacing import spaced_output
 
 
 class ColouredGroup(click.Group):
     """Click group with coloured command listing."""
+
+    def main(self, *args, **kwargs):
+        """Run the command with a blank line before and after its output (see spacing.py)."""
+        with spaced_output():
+            return super().main(*args, **kwargs)
 
     def format_commands(self, ctx, formatter):
         commands = []
